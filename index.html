@@ -1,0 +1,381 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>QR to Sheets</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://unpkg.com/html5-qrcode" type="text/javascript"></script>
+    <style>
+        /* Custom scanner overlay styles */
+        #reader {
+            width: 100%;
+            border-radius: 0.5rem;
+            overflow: hidden;
+            background: #000;
+        }
+        #reader video {
+            object-fit: cover;
+            border-radius: 0.5rem;
+        }
+        .scan-region-highlight {
+            border-radius: 10px;
+            outline: 50px solid rgba(0, 0, 0, 0.5) !important;
+        }
+        
+        /* Smooth fade animations */
+        .fade-in {
+            animation: fadeIn 0.3s ease-in;
+        }
+        @keyframes fadeIn {
+            from { opacity: 0; transform: translateY(10px); }
+            to { opacity: 1; transform: translateY(0); }
+        }
+    </style>
+</head>
+<body class="bg-gray-900 text-gray-100 min-h-screen font-sans">
+
+    <!-- App Container -->
+    <div class="max-w-md mx-auto min-h-screen flex flex-col relative bg-gray-900 shadow-2xl overflow-hidden">
+        
+        <!-- Header -->
+        <header class="p-4 bg-gray-800 border-b border-gray-700 flex justify-between items-center z-10 sticky top-0">
+            <div class="flex items-center gap-2">
+                <svg xmlns="http://www.w3.org/2000/svg" class="h-6 w-6 text-green-400" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 4v1m6 11h2m-6 0h-2v4m0-11v3m0 0h.01M12 12h4.01M16 20h4M4 12h4m12 0h.01M5 8h2a1 1 0 001-1V5a1 1 0 00-1-1H5a1 1 0 00-1 1v2a1 1 0 001 1zm12 0h2a1 1 0 001-1V5a1 1 0 00-1-1h-2a1 1 0 00-1 1v2a1 1 0 001 1zM5 20h2a1 1 0 001-1v-2a1 1 0 00-1-1H5a1 1 0 00-1 1v2a1 1 0 001 1z" />
+                </svg>
+                <h1 class="font-bold text-lg">SheetScanner</h1>
+            </div>
+            <button id="settingsBtn" class="p-2 bg-gray-700 rounded-full hover:bg-gray-600 transition">
+                <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5 text-gray-300" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 002.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 001.065 2.572c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 00-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 00-2.572 1.065c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 00-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37a1.724 1.724 0 00-1.065-2.572c-1.756-.426-1.756-2.924 0-3.35a1.724 1.724 0 001.066-2.573c-.94-1.543.826-3.31 2.37-2.37.996.608 2.296.07 2.572-1.065z" />
+                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z" />
+                </svg>
+            </button>
+        </header>
+
+        <!-- Main Content -->
+        <main class="flex-1 flex flex-col p-4 gap-4 overflow-y-auto">
+            
+            <!-- Connection Status -->
+            <div id="statusIndicator" class="hidden text-xs text-center py-1 px-2 rounded bg-red-900 text-red-200">
+                Setup Required: Enter Google Script URL
+            </div>
+
+            <!-- Scanner Box -->
+            <div class="relative bg-gray-800 rounded-xl shadow-inner border border-gray-700 overflow-hidden min-h-[300px] flex items-center justify-center">
+                <div id="reader" class="w-full h-full"></div>
+                <div id="scannerPlaceholder" class="absolute inset-0 flex flex-col items-center justify-center text-gray-500 z-0">
+                    <svg xmlns="http://www.w3.org/2000/svg" class="h-16 w-16 mb-2 opacity-50" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M3 9a2 2 0 012-2h.93a2 2 0 001.664-.89l.812-1.22A2 2 0 0110.07 4h3.86a2 2 0 011.664.89l.812 1.22A2 2 0 0018.07 7H19a2 2 0 012 2v9a2 2 0 01-2 2H5a2 2 0 01-2-2V9z" />
+                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 13a3 3 0 11-6 0 3 3 0 016 0z" />
+                    </svg>
+                    <p>Camera ready</p>
+                </div>
+            </div>
+
+            <!-- Controls -->
+            <div class="grid grid-cols-2 gap-3">
+                <button id="startBtn" class="bg-green-600 hover:bg-green-500 text-white font-semibold py-3 px-4 rounded-lg shadow transition flex justify-center items-center gap-2">
+                    <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5" viewBox="0 0 20 20" fill="currentColor">
+                        <path fill-rule="evenodd" d="M4 2a1 1 0 011 1v2.101a1 1 0 01-1.502.864l-5-2.5a1 1 0 010-1.728l5-2.5A1 1 0 014 2zm9.293 1.793a1 1 0 111.414 1.414L10.414 9.5a1 1 0 01-1.414 0l-3.5-3.5a1 1 0 011.414-1.414L9 6.586l2.293-2.293zM3 13.5a1 1 0 011-1h6a1 1 0 011 1v4a1 1 0 01-1 1H4a1 1 0 01-1-1v-4zm11-4a1 1 0 011-1h1a1 1 0 011 1v4a1 1 0 01-1 1h-1a1 1 0 01-1-1v-4z" clip-rule="evenodd" />
+                    </svg>
+                    Start Scan
+                </button>
+                <button id="stopBtn" class="bg-red-600 hover:bg-red-500 text-white font-semibold py-3 px-4 rounded-lg shadow transition hidden">
+                    Stop
+                </button>
+            </div>
+
+            <!-- Last Scanned / History -->
+            <div class="mt-4">
+                <h2 class="text-sm font-semibold text-gray-400 uppercase tracking-wider mb-2">Recent Scans</h2>
+                <div id="scanList" class="space-y-2">
+                    <!-- Scans appear here -->
+                    <div class="text-center text-gray-600 py-4 italic text-sm" id="emptyState">No scans yet</div>
+                </div>
+            </div>
+        </main>
+
+        <!-- Notification Toast -->
+        <div id="toast" class="fixed bottom-4 left-1/2 transform -translate-x-1/2 bg-gray-800 text-white px-4 py-2 rounded-lg shadow-lg border border-gray-600 flex items-center gap-2 opacity-0 pointer-events-none transition-opacity duration-300 z-50 whitespace-nowrap">
+            <span id="toastIcon">✅</span>
+            <span id="toastMsg">Sent to Sheets</span>
+        </div>
+
+        <!-- Settings Modal -->
+        <div id="settingsModal" class="fixed inset-0 bg-black/80 z-50 hidden flex items-center justify-center p-4 backdrop-blur-sm">
+            <div class="bg-gray-800 rounded-xl p-6 w-full max-w-sm border border-gray-700 shadow-2xl">
+                <h3 class="text-xl font-bold mb-4 text-white">Settings</h3>
+                
+                <label class="block text-sm text-gray-400 mb-1">Google Web App URL</label>
+                <input type="text" id="scriptUrlInput" placeholder="https://script.google.com/macros/s/..." 
+                    class="w-full bg-gray-900 border border-gray-600 rounded p-3 text-white text-sm focus:border-green-500 focus:outline-none mb-2">
+                <p class="text-xs text-gray-500 mb-6">
+                    Deploy your Google Apps Script as a "Web App" with access set to "Anyone" and paste the URL here.
+                </p>
+
+                <div class="flex justify-end gap-2">
+                    <button id="closeSettings" class="px-4 py-2 text-gray-300 hover:text-white">Cancel</button>
+                    <button id="saveSettings" class="px-4 py-2 bg-green-600 hover:bg-green-500 text-white rounded-lg">Save</button>
+                </div>
+            </div>
+        </div>
+
+    </div>
+
+    <script>
+        // --- State Management ---
+        const ELEMENTS = {
+            reader: "reader",
+            startBtn: document.getElementById('startBtn'),
+            stopBtn: document.getElementById('stopBtn'),
+            scanList: document.getElementById('scanList'),
+            emptyState: document.getElementById('emptyState'),
+            scannerPlaceholder: document.getElementById('scannerPlaceholder'),
+            settingsBtn: document.getElementById('settingsBtn'),
+            settingsModal: document.getElementById('settingsModal'),
+            closeSettings: document.getElementById('closeSettings'),
+            saveSettings: document.getElementById('saveSettings'),
+            scriptUrlInput: document.getElementById('scriptUrlInput'),
+            statusIndicator: document.getElementById('statusIndicator'),
+            toast: document.getElementById('toast'),
+            toastMsg: document.getElementById('toastMsg'),
+            toastIcon: document.getElementById('toastIcon')
+        };
+
+        let html5QrcodeScanner = null;
+        let isScanning = false;
+        let webAppUrl = localStorage.getItem('qr_sheet_url') || '';
+        let lastScannedText = '';
+        let lastScannedTime = 0;
+
+        // --- Initialization ---
+        function init() {
+            updateStatusUI();
+            
+            if(webAppUrl) {
+                ELEMENTS.scriptUrlInput.value = webAppUrl;
+            } else {
+                ELEMENTS.settingsModal.classList.remove('hidden');
+            }
+        }
+
+        // --- Scanner Logic ---
+        ELEMENTS.startBtn.addEventListener('click', () => {
+            if (!webAppUrl) {
+                showToast('⚠️ Please set Script URL in settings');
+                ELEMENTS.settingsModal.classList.remove('hidden');
+                return;
+            }
+
+            ELEMENTS.scannerPlaceholder.classList.add('hidden');
+            ELEMENTS.startBtn.classList.add('hidden');
+            ELEMENTS.stopBtn.classList.remove('hidden');
+
+            html5QrcodeScanner = new Html5Qrcode("reader");
+            
+            const config = { 
+                fps: 10, 
+                qrbox: { width: 250, height: 250 },
+                aspectRatio: 1.0
+            };
+
+            html5QrcodeScanner.start(
+                { facingMode: "environment" }, 
+                config, 
+                onScanSuccess,
+                onScanFailure
+            ).catch(err => {
+                console.error("Error starting scanner", err);
+                stopScanning();
+                showToast("❌ Camera Error: " + err);
+            });
+
+            isScanning = true;
+        });
+
+        ELEMENTS.stopBtn.addEventListener('click', stopScanning);
+
+        function stopScanning() {
+            if (html5QrcodeScanner && isScanning) {
+                html5QrcodeScanner.stop().then(() => {
+                    html5QrcodeScanner.clear();
+                    resetUI();
+                }).catch(err => {
+                    console.error("Failed to stop", err);
+                });
+            } else {
+                resetUI();
+            }
+        }
+
+        function resetUI() {
+            isScanning = false;
+            ELEMENTS.startBtn.classList.remove('hidden');
+            ELEMENTS.stopBtn.classList.add('hidden');
+            ELEMENTS.scannerPlaceholder.classList.remove('hidden');
+        }
+
+        function onScanSuccess(decodedText, decodedResult) {
+            // Debounce to prevent multiple sends of same code in < 2 seconds
+            const now = Date.now();
+            if (decodedText === lastScannedText && now - lastScannedTime < 2000) {
+                return; 
+            }
+            
+            lastScannedText = decodedText;
+            lastScannedTime = now;
+
+            // Visual feedback
+            playScanSound();
+            sendToSheet(decodedText);
+        }
+
+        function onScanFailure(error) {
+            // handle scan failure, usually better to ignore and keep scanning.
+        }
+
+        // --- Data Handling ---
+        async function sendToSheet(content) {
+            // 1. Add to UI immediately (Optimistic UI)
+            addScanToHistory(content, 'sending');
+
+            const rowId = 'scan-' + Date.now();
+            const rowEl = document.getElementById('temp-loading');
+            if(rowEl) rowEl.id = rowId;
+
+            try {
+                // IMPORTANT: mode: 'no-cors' is used because Google Scripts redirects 
+                // and standard CORS rules often block reading the response in client-side JS.
+                // We fire and forget, assuming success if network request doesn't throw.
+                await fetch(webAppUrl, {
+                    method: 'POST',
+                    mode: 'no-cors', 
+                    headers: {
+                        'Content-Type': 'application/json',
+                    },
+                    body: JSON.stringify({ qrContent: content })
+                });
+
+                // Success state
+                updateScanStatus(rowId, true);
+                showToast("✅ Saved to Sheet");
+
+            } catch (error) {
+                console.error('Error:', error);
+                updateScanStatus(rowId, false);
+                showToast("❌ Error Sending");
+            }
+        }
+
+        // --- UI Helpers ---
+        function addScanToHistory(text, status) {
+            ELEMENTS.emptyState.classList.add('hidden');
+            
+            const div = document.createElement('div');
+            div.id = 'temp-loading';
+            div.className = "bg-gray-800 p-3 rounded-lg border border-gray-700 flex justify-between items-center fade-in";
+            
+            const time = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+            
+            div.innerHTML = `
+                <div class="overflow-hidden">
+                    <p class="font-mono text-green-400 font-bold truncate">${text}</p>
+                    <p class="text-xs text-gray-500">${time}</p>
+                </div>
+                <div class="status-icon text-yellow-500 animate-pulse">
+                    <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5" viewBox="0 0 20 20" fill="currentColor">
+                        <path fill-rule="evenodd" d="M10 18a8 8 0 100-16 8 8 0 000 16zm1-12a1 1 0 10-2 0v4a1 1 0 00.293.707l2.828 2.829a1 1 0 101.415-1.415L11 9.586V6z" clip-rule="evenodd" />
+                    </svg>
+                </div>
+            `;
+            
+            ELEMENTS.scanList.prepend(div);
+        }
+
+        function updateScanStatus(elementId, success) {
+            const el = document.getElementById(elementId);
+            if (!el) return;
+
+            const iconContainer = el.querySelector('.status-icon');
+            iconContainer.classList.remove('animate-pulse', 'text-yellow-500');
+            
+            if (success) {
+                iconContainer.classList.add('text-green-500');
+                iconContainer.innerHTML = `
+                    <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5" viewBox="0 0 20 20" fill="currentColor">
+                        <path fill-rule="evenodd" d="M10 18a8 8 0 100-16 8 8 0 000 16zm3.707-9.293a1 1 0 00-1.414-1.414L9 10.586 7.707 9.293a1 1 0 00-1.414 1.414l2 2a1 1 0 001.414 0l4-4z" clip-rule="evenodd" />
+                    </svg>`;
+            } else {
+                iconContainer.classList.add('text-red-500');
+                iconContainer.innerHTML = `
+                    <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5" viewBox="0 0 20 20" fill="currentColor">
+                        <path fill-rule="evenodd" d="M10 18a8 8 0 100-16 8 8 0 000 16zM8.707 7.293a1 1 0 00-1.414 1.414L8.586 10l-1.293 1.293a1 1 0 101.414 1.414L10 11.414l1.293 1.293a1 1 0 001.414-1.414L11.414 10l1.293-1.293a1 1 0 00-1.414-1.414L10 8.586 8.707 7.293z" clip-rule="evenodd" />
+                    </svg>`;
+            }
+        }
+
+        // --- Settings Logic ---
+        ELEMENTS.settingsBtn.addEventListener('click', () => {
+            ELEMENTS.scriptUrlInput.value = webAppUrl;
+            ELEMENTS.settingsModal.classList.remove('hidden');
+        });
+
+        ELEMENTS.closeSettings.addEventListener('click', () => {
+            ELEMENTS.settingsModal.classList.add('hidden');
+        });
+
+        ELEMENTS.saveSettings.addEventListener('click', () => {
+            const val = ELEMENTS.scriptUrlInput.value.trim();
+            if (val) {
+                webAppUrl = val;
+                localStorage.setItem('qr_sheet_url', webAppUrl);
+                ELEMENTS.settingsModal.classList.add('hidden');
+                updateStatusUI();
+                showToast("✅ Settings Saved");
+            } else {
+                alert("Please enter a valid URL");
+            }
+        });
+
+        function updateStatusUI() {
+            if (webAppUrl) {
+                ELEMENTS.statusIndicator.classList.add('hidden');
+            } else {
+                ELEMENTS.statusIndicator.classList.remove('hidden');
+            }
+        }
+
+        // --- Utilities ---
+        function showToast(msg) {
+            ELEMENTS.toastMsg.innerText = msg;
+            ELEMENTS.toast.classList.remove('opacity-0', 'pointer-events-none');
+            setTimeout(() => {
+                ELEMENTS.toast.classList.add('opacity-0', 'pointer-events-none');
+            }, 3000);
+        }
+
+        function playScanSound() {
+            // Simple beep using AudioContext
+            const audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+            const oscillator = audioCtx.createOscillator();
+            const gainNode = audioCtx.createGain();
+
+            oscillator.connect(gainNode);
+            gainNode.connect(audioCtx.destination);
+
+            oscillator.type = 'sine';
+            oscillator.frequency.setValueAtTime(800, audioCtx.currentTime); // 800Hz beep
+            gainNode.gain.setValueAtTime(0.1, audioCtx.currentTime);
+            
+            oscillator.start();
+            oscillator.stop(audioCtx.currentTime + 0.1);
+        }
+
+        // Run Init
+        init();
+
+    </script>
+</body>
+</html>

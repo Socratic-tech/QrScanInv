@@ -5,7 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>QR to Sheets</title>
     <script src="https://cdn.tailwindcss.com"></script>
-    <script src="https://unpkg.com/html5-qrcode" type="text/javascript"></script>
+    <script src="https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js" type="text/javascript"></script>
     <style>
         /* Custom scanner overlay styles */
         #reader {
@@ -90,6 +90,10 @@
             <!-- Last Scanned / History -->
             <div class="mt-4">
                 <h2 class="text-sm font-semibold text-gray-400 uppercase tracking-wider mb-2">Recent Scans</h2>
+                <div id="queueBanner" class="hidden mb-2 text-xs text-center py-2 px-2 rounded bg-yellow-900 text-yellow-100">
+                    <span id="queueCount">0</span> scan(s) not sent yet. They are saved on this device and will retry automatically.
+                    <button id="retryBtn" class="underline font-semibold ml-1">Retry now</button>
+                </div>
                 <div id="scanList" class="space-y-2">
                     <!-- Scans appear here -->
                     <div class="text-center text-gray-600 py-4 italic text-sm" id="emptyState">No scans yet</div>
@@ -113,6 +117,7 @@
                     class="w-full bg-gray-900 border border-gray-600 rounded p-3 text-white text-sm focus:border-green-500 focus:outline-none mb-2">
                 <p class="text-xs text-gray-500 mb-6">
                     Deploy your Google Apps Script as a "Web App" with access set to "Anyone" and paste the URL here.
+                    A ready-made script is in <a class="underline" href="https://github.com/Socratic-tech/QrScanInv/blob/main/Code.gs" target="_blank" rel="noopener">Code.gs</a>.
                 </p>
 
                 <div class="flex justify-end gap-2">
@@ -153,7 +158,9 @@
         // --- Initialization ---
         function init() {
             updateStatusUI();
-            
+            updateQueueUI();
+            retryQueue();
+
             if(webAppUrl) {
                 ELEMENTS.scriptUrlInput.value = webAppUrl;
             } else {
@@ -237,52 +244,111 @@
         }
 
         // --- Data Handling ---
-        async function sendToSheet(content) {
-            // 1. Add to UI immediately (Optimistic UI)
-            addScanToHistory(content, 'sending');
+        // Scans that failed to send are kept here (and in localStorage) and retried.
+        const QUEUE_KEY = 'qr_pending_scans';
+        const LEGACY_KEY = 'qr_script_no_reply'; // set to the URL of a script that can't confirm saves
+        let pendingScans = loadQueue();
+        let scanCounter = 0;
 
-            const rowId = 'scan-' + Date.now();
-            const rowEl = document.getElementById('temp-loading');
-            if(rowEl) rowEl.id = rowId;
+        function loadQueue() {
+            try { return JSON.parse(localStorage.getItem(QUEUE_KEY)) || []; } catch (e) { return []; }
+        }
 
+        function saveQueue() {
+            try { localStorage.setItem(QUEUE_KEY, JSON.stringify(pendingScans)); } catch (e) { console.error(e); }
+            updateQueueUI();
+        }
+
+        function updateQueueUI() {
+            document.getElementById('queueCount').textContent = pendingScans.length;
+            document.getElementById('queueBanner').classList.toggle('hidden', pendingScans.length === 0);
+        }
+
+        // Returns 'saved' (the script confirmed it), 'sent' (delivered, but the script
+        // gave no readable reply) or 'failed' (never reached Google).
+        async function postScan(content, scannedAt) {
+            // text/plain keeps this a "simple" request, so Apps Script can answer it without a CORS preflight.
+            const body = JSON.stringify({ qrContent: content, scannedAt: scannedAt });
+            if (localStorage.getItem(LEGACY_KEY) === webAppUrl) return postBlind(body);
             try {
-                // IMPORTANT: mode: 'no-cors' is used because Google Scripts redirects 
-                // and standard CORS rules often block reading the response in client-side JS.
-                // We fire and forget, assuming success if network request doesn't throw.
-                await fetch(webAppUrl, {
-                    method: 'POST',
-                    mode: 'no-cors', 
-                    headers: {
-                        'Content-Type': 'application/json',
-                    },
-                    body: JSON.stringify({ qrContent: content })
-                });
-
-                // Success state
-                updateScanStatus(rowId, true);
-                showToast("✅ Saved to Sheet");
-
-            } catch (error) {
-                console.error('Error:', error);
-                updateScanStatus(rowId, false);
-                showToast("❌ Error Sending");
+                const res = await fetch(webAppUrl, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body });
+                const reply = await res.json().catch(() => null);
+                if (reply && reply.ok === true) return 'saved';
+                if (reply && reply.ok === false) return 'failed';
+                return res.ok ? 'sent' : 'failed';
+            } catch (e) {
+                // Older scripts don't return a readable reply. Fall back to a send we can't read,
+                // and remember that so later scans aren't sent twice.
+                if (!navigator.onLine) return 'failed';
+                const result = await postBlind(body);
+                if (result === 'sent') {
+                    try { localStorage.setItem(LEGACY_KEY, webAppUrl); } catch (e2) {}
+                }
+                return result;
             }
         }
 
+        async function postBlind(body) {
+            try {
+                await fetch(webAppUrl, { method: 'POST', mode: 'no-cors', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body });
+                return 'sent';
+            } catch (e) {
+                return 'failed';
+            }
+        }
+
+        async function sendToSheet(content) {
+            const scannedAt = new Date().toISOString();
+            const rowId = addScanToHistory(content);
+            const result = await postScan(content, scannedAt);
+            updateScanStatus(rowId, result);
+            if (result === 'saved') {
+                showToast("✅ Saved to Sheet");
+            } else if (result === 'sent') {
+                showToast("📤 Sent (sheet did not confirm)");
+            } else {
+                pendingScans.push({ content, scannedAt, rowId });
+                saveQueue();
+                showToast("⚠️ Not sent. Saved on device, will retry");
+            }
+        }
+
+        let retrying = false;
+        async function retryQueue() {
+            if (retrying || !pendingScans.length || !webAppUrl || !navigator.onLine) return;
+            retrying = true;
+            const remaining = [];
+            for (const scan of pendingScans) {
+                const result = await postScan(scan.content, scan.scannedAt);
+                if (result === 'failed') remaining.push(scan);
+                else updateScanStatus(scan.rowId, result);
+            }
+            const sentCount = pendingScans.length - remaining.length;
+            pendingScans = remaining;
+            saveQueue();
+            retrying = false;
+            if (sentCount) showToast(`✅ Sent ${sentCount} queued scan(s)`);
+        }
+
+        document.getElementById('retryBtn').addEventListener('click', retryQueue);
+        window.addEventListener('online', retryQueue);
+        setInterval(retryQueue, 30000);
+
         // --- UI Helpers ---
-        function addScanToHistory(text, status) {
+        function addScanToHistory(text) {
             ELEMENTS.emptyState.classList.add('hidden');
-            
+
             const div = document.createElement('div');
-            div.id = 'temp-loading';
+            div.id = 'scan-' + Date.now() + '-' + (scanCounter++);
             div.className = "bg-gray-800 p-3 rounded-lg border border-gray-700 flex justify-between items-center fade-in";
-            
+
             const time = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-            
+
+            // Scanned text is untrusted (anyone can print a QR code), so it is only ever set as text.
             div.innerHTML = `
                 <div class="overflow-hidden">
-                    <p class="font-mono text-green-400 font-bold truncate">${text}</p>
-                    <p class="text-xs text-gray-500">${time}</p>
+                    <p class="scan-text font-mono text-green-400 font-bold truncate"></p>
+                    <p class="text-xs text-gray-500"><span class="scan-time"></span> · <span class="scan-state">Sending…</span></p>
                 </div>
                 <div class="status-icon text-yellow-500 animate-pulse">
                     <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5" viewBox="0 0 20 20" fill="currentColor">
@@ -290,19 +356,24 @@
                     </svg>
                 </div>
             `;
-            
+            div.querySelector('.scan-text').textContent = text;
+            div.querySelector('.scan-time').textContent = time;
+
             ELEMENTS.scanList.prepend(div);
+            return div.id;
         }
 
-        function updateScanStatus(elementId, success) {
+        function updateScanStatus(elementId, result) {
             const el = document.getElementById(elementId);
             if (!el) return;
 
             const iconContainer = el.querySelector('.status-icon');
-            iconContainer.classList.remove('animate-pulse', 'text-yellow-500');
-            
-            if (success) {
-                iconContainer.classList.add('text-green-500');
+            iconContainer.classList.remove('animate-pulse', 'text-yellow-500', 'text-green-500', 'text-red-500');
+            el.querySelector('.scan-state').textContent =
+                result === 'saved' ? 'Saved' : result === 'sent' ? 'Sent, not confirmed' : 'Not sent, will retry';
+
+            if (result === 'saved' || result === 'sent') {
+                iconContainer.classList.add(result === 'saved' ? 'text-green-500' : 'text-yellow-500');
                 iconContainer.innerHTML = `
                     <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5" viewBox="0 0 20 20" fill="currentColor">
                         <path fill-rule="evenodd" d="M10 18a8 8 0 100-16 8 8 0 000 16zm3.707-9.293a1 1 0 00-1.414-1.414L9 10.586 7.707 9.293a1 1 0 00-1.414 1.414l2 2a1 1 0 001.414 0l4-4z" clip-rule="evenodd" />
@@ -331,6 +402,7 @@
             if (val) {
                 webAppUrl = val;
                 localStorage.setItem('qr_sheet_url', webAppUrl);
+                localStorage.removeItem(LEGACY_KEY);
                 ELEMENTS.settingsModal.classList.add('hidden');
                 updateStatusUI();
                 showToast("✅ Settings Saved");
@@ -356,9 +428,10 @@
             }, 3000);
         }
 
+        let audioCtx = null;
         function playScanSound() {
             // Simple beep using AudioContext
-            const audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+            audioCtx = audioCtx || new (window.AudioContext || window.webkitAudioContext)();
             const oscillator = audioCtx.createOscillator();
             const gainNode = audioCtx.createGain();
 
